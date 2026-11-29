@@ -20,12 +20,20 @@ const otpSecretBodySchema = z.object({
   secret: z.string().trim().min(1).max(128),
 })
 
+// 최초 확인·재구매 후 첫 확인 때 환불 불가 동의 여부 (body 없이 오는 기존 호출도 허용)
+const issueOtpBodySchema = z
+  .object({
+    agreeNoRefund: z.boolean().optional(),
+  })
+  .optional()
+
 // ─────────────── 유저용 ───────────────
 
 export async function issuePartyOtpHandler(req: Request, res: Response): Promise<void> {
   const { id } = idParamSchema.parse(req.params)
+  const body = issueOtpBodySchema.parse(req.body)
   const userId = req.user!.id
-  const result = await issuePartyOtp(id, userId)
+  const result = await issuePartyOtp(id, userId, body?.agreeNoRefund === true)
   res.json(result)
 }
 

@@ -7,7 +7,9 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: 신청 목록 (파티 정보 + otpRegistered/otpIssueCount/otpResetRequestedAt 포함)
+          description: |
+            신청 목록 (파티 정보 + otpRegistered/otpIssueCount/otpResetRequestedAt 포함).
+            otpRefundConsent — OTP를 보기 전 받아야 하는 환불 불가 동의: purchase(최초 구매) / renewal(재구매 승인 후) / null(불필요)
         '401':
           description: 인증 필요
   /own/applications/{id}/otp:
@@ -18,6 +20,8 @@ paths:
         발급·재발급 모두 횟수 1회 차감(합산 최대 3회) + 로그 기록. 코드는 발급당 1개(교체 없음).
         서버가 클릭 시점 기준 앞으로 30초를 가장 넓게 커버하는 창의 코드를 골라 발급하며, 카운트다운은 항상 30초부터 시작.
         발급된 코드는 화면에서 10분간 표시 유지(viewExpiresAt). 시크릿은 응답에 포함되지 않는다.
+        최초 확인과 재구매 승인 후 첫 확인에는 agreeNoRefund=true가 필요하다(단순 변심 환불 불가 동의).
+        동의 시각은 발급이 성공한 트랜잭션 안에서만 신청·재구매에 기록되고, 이미 남은 시각은 덮어쓰지 않는다.
       tags: [OwnApplications]
       security:
         - bearerAuth: []
@@ -26,6 +30,16 @@ paths:
           name: id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agreeNoRefund:
+                  type: boolean
+                  description: OTP 확인 시 단순 변심 환불(청약철회) 불가에 동의
       responses:
         '200':
           description: code / expiresIn / issueCount / remaining / viewExpiresAt
@@ -34,7 +48,7 @@ paths:
         '404':
           description: 본인 신청 아님 또는 없음
         '409':
-          description: 미승인 / 기간 아님 / 시크릿 미등록
+          description: 미승인 / 기간 아님 / 시크릿 미등록 / 환불 불가 동의 필요
         '429':
           description: 발급 횟수(3회) 소진
   /own/applications/{id}/otp/reset-request:

@@ -26,6 +26,7 @@ import { findDeliveryLogsByPartyApplicationId } from '../../repositories/deliver
 import { PARTY_APPLICATION_FEE } from '../../constants/fees'
 import { PARTY_TYPE_LABEL, RETURN_REAPPLY_BLOCK_HOURS } from '../../constants/party'
 import { formatKstDateTime } from '../../utils/kst'
+import { resolveOtpRefundConsent } from '../../utils/otpRefundConsent'
 import { createPartyOrder, markOrderReturned } from '../steamOrderService'
 import { findOrdersByPartyApplicationId } from '../../repositories/steamOrderRepository'
 import { releasePartyMembership } from './partyMembershipService'
@@ -156,6 +157,8 @@ export async function applyToParty(productId: string, userId: string, usePoint =
           // (파티원 행 자체는 반품 시점에 이미 지워졌다 — releasePartyMembership)
           dramaAccountId: null,
           dramaMemberId: null,
+          // 새 구매이므로 OTP 환불 불가 동의도 다시 받는다 (이전 사이클 재구매 동의는 startedAt 기준으로 판정에서 빠진다)
+          otpRefundAgreedAt: null,
         },
       })
       // 재신청 시 이전 사이클의 OTP 시크릿·소진 횟수가 새 사이클로 이월되지 않도록 삭제.
@@ -758,10 +761,16 @@ export async function getMyApplications(userId: string) {
   const pendingByApplication = new Map(pendingRenewals.map((r) => [r.applicationId, r]))
 
   return {
-    data: applications.map(({ otpCredential, ...rest }) => {
+    data: applications.map(({ otpCredential, renewals, otpRefundAgreedAt, ...rest }) => {
       const pending = pendingByApplication.get(rest.id)
       return {
         ...rest,
+        // OTP를 보기 전 받아야 하는 환불 불가 동의 — 'purchase'(최초) / 'renewal'(재구매 승인 후) / null(불필요)
+        otpRefundConsent: resolveOtpRefundConsent({
+          applicationAgreedAt: otpRefundAgreedAt,
+          applicationStartedAt: rest.startedAt,
+          renewals,
+        }),
         otpRegistered: otpCredential != null,
         otpIssueCount: otpCredential?.issueCount ?? 0,
         // 횟수 소진 후 재발급 요청을 이미 보냈는지 — 화면이 버튼 대신 "요청 완료"를 보여준다

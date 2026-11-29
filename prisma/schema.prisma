@@ -599,6 +599,9 @@ model PartyApplication {
   // 둘 다 SetNull이라 계정·파티원이 지워져도 신청 데이터는 멀쩡하다.
   dramaAccountId String?                @map("drama_account_id") @db.Uuid
   dramaMemberId  String?                @map("drama_member_id") @db.Uuid
+  // 구매자가 OTP를 처음 확인하며 "단순 변심 환불(청약철회) 불가"에 동의한 시각 — 발급 성공과 같은 트랜잭션에서 기록.
+  // 재신청(revive) 시 null로 초기화. 재구매분 동의는 PartyRenewal.otpRefundAgreedAt에 따로 남긴다
+  otpRefundAgreedAt DateTime?           @map("otp_refund_agreed_at") @db.Timestamptz(6)
   createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -675,6 +678,8 @@ model PartyRenewal {
   decidedAt     DateTime?              @map("decided_at") @db.Timestamptz(6)
   // 승인 후 재구매 주문 반품으로 취소된 시각 (거절과 구분)
   returnedAt    DateTime?              @map("returned_at") @db.Timestamptz(6)
+  // 승인 후 구매자가 이 재구매 기간의 OTP를 처음 확인하며 환불 불가에 동의한 시각 (원 신청 동의와 별개)
+  otpRefundAgreedAt DateTime?          @map("otp_refund_agreed_at") @db.Timestamptz(6)
   createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
 

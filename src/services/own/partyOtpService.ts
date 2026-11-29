@@ -16,6 +16,11 @@ import {
 } from '../../repositories/own/partyOtpRepository'
 import { buildOtpResetRequestItems } from '../../utils/otpResetRequests'
 import {
+  currentCycleRenewals,
+  renewalIdsToMarkAgreed,
+  resolveOtpRefundConsent,
+} from '../../utils/otpRefundConsent'
+import {
   assignAccountToApplication,
   previewAssignment,
   resolveApplicationCredentials,
@@ -26,15 +31,25 @@ import {
 const VIEW_MS = PARTY_OTP_VIEW_MINUTES * 60 * 1000
 // 횟수 소진 안내 — 마이페이지의 "OTP 재발급 요청" 버튼으로 안내한다
 const OTP_EXHAUSTED_MESSAGE = '발급 횟수를 모두 사용했습니다. 재발급 요청 버튼을 이용해 주세요.'
+const OTP_CONSENT_REQUIRED_MESSAGE = '환불 안내에 동의해야 OTP를 확인할 수 있습니다.'
+
+// 환불 동의 판정에 필요한 재구매 필드 — 원 신청 select에 그대로 끼워 쓴다
+const consentRenewalSelect = {
+  select: { id: true, status: true, decidedAt: true, otpRefundAgreedAt: true },
+} as const
 
 // 유저 OTP 발급/재발급 (단일 진입점)
 // 발급·재발급 모두 횟수 1회 차감 + 로그 기록 (총 3회 한도). 발급된 코드는 FE에서 10분간 표시 유지
-export async function issuePartyOtp(applicationId: string, userId: string) {
+// 최초 확인(원 신청)·재구매 승인 후 첫 확인에는 환불 불가 동의(agreeNoRefund)가 있어야 한다 — 발급 성공과 함께 기록
+export async function issuePartyOtp(applicationId: string, userId: string, agreeNoRefund = false) {
   const application = await prisma.partyApplication.findFirst({
     where: { id: applicationId, userId },
     select: {
       status: true,
+      startedAt: true,
       expiresAt: true,
+      otpRefundAgreedAt: true,
+      renewals: consentRenewalSelect,
       otpCredential: { select: { secretEnc: true, issueCount: true } },
     },
   })
@@ -55,6 +70,17 @@ export async function issuePartyOtp(applicationId: string, userId: string) {
     throw Object.assign(new Error(OTP_EXHAUSTED_MESSAGE), { statusCode: 429 })
   }
 
+  const consentInput = {
+    applicationAgreedAt: application.otpRefundAgreedAt,
+    applicationStartedAt: application.startedAt,
+    renewals: application.renewals,
+  }
+  const consentNeeded = resolveOtpRefundConsent(consentInput)
+  if (consentNeeded !== null && !agreeNoRefund) {
+    throw Object.assign(new Error(OTP_CONSENT_REQUIRED_MESSAGE), { statusCode: 409 })
+  }
+  const renewalIdsToMark = consentNeeded !== null ? renewalIdsToMarkAgreed(consentInput) : []
+
   // 복호화·코드 생성 검증을 횟수 차감보다 먼저 수행 — 시크릿 문제로 횟수만 소진되는 사고 방지
   const secret = decryptSecret(application.otpCredential.secretEnc)
   // 클릭 시점 기준 앞으로 30초를 가장 넓게 커버하는 창의 코드 1개 발급 (교체 없음)
@@ -73,6 +99,20 @@ export async function issuePartyOtp(applicationId: string, userId: string) {
       data: { applicationId },
       select: { issuedAt: true },
     })
+    // 환불 불가 동의 — 발급이 실제로 성공하는 트랜잭션 안에서만 기록 (보지 못했는데 동의로 남지 않게).
+    // otpRefundAgreedAt: null 조건으로 이미 남은 동의 시각은 덮어쓰지 않는다
+    if (consentNeeded !== null) {
+      await tx.partyApplication.updateMany({
+        where: { id: applicationId, otpRefundAgreedAt: null },
+        data: { otpRefundAgreedAt: log.issuedAt },
+      })
+      if (renewalIdsToMark.length > 0) {
+        await tx.partyRenewal.updateMany({
+          where: { id: { in: renewalIdsToMark }, otpRefundAgreedAt: null },
+          data: { otpRefundAgreedAt: log.issuedAt },
+        })
+      }
+    }
     const credential = await tx.partyOtpCredential.findUniqueOrThrow({
       where: { applicationId },
       select: { issueCount: true },
@@ -178,7 +218,7 @@ export async function adminGetPartyOtpInfo(orderId: string) {
     return { data: { linked: false as const } }
   }
 
-  const [credential, logs, assignment] = await Promise.all([
+  const [credential, logs, assignment, consent] = await Promise.all([
     prisma.partyOtpCredential.findUnique({
       where: { applicationId },
       select: { issueCount: true, updatedAt: true, resetRequestedAt: true },
@@ -190,6 +230,14 @@ export async function adminGetPartyOtpInfo(orderId: string) {
     }),
     // 자동 배정 상태 — 화면이 "지금 자동배정을 누를 수 있는지"와 그 사유를 보여준다
     describeAutoAssign(applicationId),
+    prisma.partyApplication.findUnique({
+      where: { id: applicationId },
+      select: {
+        startedAt: true,
+        otpRefundAgreedAt: true,
+        renewals: { ...consentRenewalSelect, orderBy: { decidedAt: 'asc' } },
+      },
+    }),
   ])
 
   return {
@@ -201,6 +249,16 @@ export async function adminGetPartyOtpInfo(orderId: string) {
       maxIssues: PARTY_OTP_MAX_ISSUES,
       // 구매자가 마이페이지에서 재발급을 요청한 시각 (횟수 초기화 시 null로 돌아감)
       resetRequestedAt: credential?.resetRequestedAt ?? null,
+      // 구매자의 환불 불가 동의 — 최초 구매 + 현재 사이클 승인 재구매 차수별 (null = 아직 OTP 미확인·미동의)
+      refundConsents: consent
+        ? [
+            { label: '최초 구매', agreedAt: consent.otpRefundAgreedAt },
+            ...currentCycleRenewals(consent.renewals, consent.startedAt).map((renewal, index) => ({
+              label: `재구매 ${index + 1}차`,
+              agreedAt: renewal.otpRefundAgreedAt,
+            })),
+          ]
+        : [],
       logs,
       autoAssign: assignment,
     },

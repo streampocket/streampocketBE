@@ -27,6 +27,7 @@ import {
   calculateCurrentPrice,
   calculatePartyExpiresAt,
   getRemainingDays,
+  getRemainingWholeDays,
 } from '../../utils/partyPricing'
 
 type CreateInput = {
@@ -72,7 +73,7 @@ function enrichWithPricing<T extends { price: number; dailyDiscount: number; dur
     ? calculatePartyExpiresAt(product.startedAt, product.durationDays).toISOString()
     : null
   const remainingDays = product.startedAt
-    ? Math.max(0, Math.floor(getRemainingDays(product.startedAt, product.durationDays)))
+    ? getRemainingWholeDays(product.startedAt, product.durationDays)
     : product.durationDays
 
   // 신청 수수료를 함께 내려준다 — 화면이 "결제 예정 금액"을 계산하려면 필요한데,

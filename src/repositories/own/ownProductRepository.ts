@@ -13,6 +13,7 @@ type CreateOwnProductInput = {
   imagePath?: string | null
   notes?: string | null
   leaderName: string
+  hotAt?: Date | null
 }
 
 type UpdateOwnProductInput = {
@@ -37,6 +38,7 @@ type OwnProductFilters = {
   page?: number
   pageSize?: number
   limit?: number
+  hot?: boolean
 }
 
 const productInclude = {
@@ -55,6 +57,7 @@ export async function findAllOwnProducts(filters: OwnProductFilters) {
     deletedAt: null,
     ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
     ...(filters.status ? { status: filters.status } : {}),
+    ...(filters.hot === true ? { hotAt: { not: null } } : {}),
     ...(filters.search
       ? {
           OR: [
@@ -121,6 +124,35 @@ export function softDeleteOwnProductById(id: string) {
   return prisma.ownProduct.update({
     where: { id },
     data: { deletedAt: new Date() },
+  })
+}
+
+// ───────────── 메인 노출 HOT ─────────────
+
+export function countHotProducts() {
+  return prisma.ownProduct.count({ where: { hotAt: { not: null }, deletedAt: null } })
+}
+
+export function setOwnProductHotAt(id: string, hotAt: Date | null) {
+  return prisma.ownProduct.update({
+    where: { id },
+    data: { hotAt },
+    include: productInclude,
+  })
+}
+
+/** HOT인 파티만 골라 해제하고 해제 시각을 남긴다 (HOT이 아닌 id는 건드리지 않음) */
+export function releaseHotProducts(ids: string[]) {
+  return prisma.ownProduct.updateMany({
+    where: { id: { in: ids }, hotAt: { not: null } },
+    data: { hotAt: null, hotReleasedAt: new Date() },
+  })
+}
+
+export function clearOwnProductHotReleased(id: string) {
+  return prisma.ownProduct.update({
+    where: { id },
+    data: { hotReleasedAt: null },
   })
 }
 

@@ -562,6 +562,10 @@ model OwnProduct {
   partyType       OwnProductType    @default(shared) @map("party_type")
   durationMode    PartyDurationMode @default(countdown) @map("duration_mode")
   startedAt       DateTime?         @map("started_at") @db.Timestamptz(6)
+  /// 메인 노출 HOT 지정 시각 — null이면 일반, 값이 있으면 HOT(메인 우선 노출, 먼저 지정한 순). 최대 PARTY_HOT_LIMIT개
+  hotAt           DateTime?         @map("hot_at") @db.Timestamptz(6)
+  /// 모집중이 아니게 되어 HOT이 자동 해제된 시각 — "똑같은 파티 재생성" 복제 시 HOT을 이어주는 데만 쓰고 소비 후 비운다
+  hotReleasedAt   DateTime?         @map("hot_released_at") @db.Timestamptz(6)
   deletedAt       DateTime?         @map("deleted_at") @db.Timestamptz(6)
   leaderName      String            @map("leader_name") @db.VarChar(100)
   createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)

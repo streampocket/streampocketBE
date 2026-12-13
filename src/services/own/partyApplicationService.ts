@@ -540,6 +540,11 @@ export async function adminApproveApplication(
         where: { id: application.product.id },
         data: { status: 'closed' },
       })
+      // 모집완료되면 메인 HOT 자동 해제 — 해제 시각을 남겨 "똑같은 파티 재생성" 복제 때 HOT을 이어준다
+      await tx.ownProduct.updateMany({
+        where: { id: application.product.id, hotAt: { not: null } },
+        data: { hotAt: null, hotReleasedAt: new Date() },
+      })
       partyClosed = true
     }
 

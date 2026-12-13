@@ -14,13 +14,18 @@ import {
   findRecruitingStartedProducts,
   bulkCloseProducts,
   findOwnProductIdsForSitemap,
+  countHotProducts,
+  setOwnProductHotAt,
+  releaseHotProducts,
+  clearOwnProductHotReleased,
 } from '../../repositories/own/ownProductRepository'
 import {
   findExpiredApplications,
   bulkExpireApplications,
 } from '../../repositories/own/partyApplicationRepository'
 import { sendDiscordAlert } from '../../lib/discord'
-import { PARTY_TYPE_LABEL } from '../../constants/party'
+import { PARTY_TYPE_LABEL, PARTY_HOT_LIMIT } from '../../constants/party'
+import { sortByHasMembersThenOldest, sortForFeatured } from '../../utils/partyFeatured'
 import { PARTY_APPLICATION_FEE } from '../../constants/fees'
 import { WITHDRAWN_USER_DISPLAY } from './userWithdrawalService'
 import {
@@ -98,11 +103,14 @@ type ListFilters = {
   categoryId?: string
   status?: 'recruiting' | 'closed' | 'expired'
   search?: string
-  sort?: 'price_asc' | 'price_desc'
+  sort?: 'price_asc' | 'price_desc' | 'featured'
   page?: number
   pageSize?: number
   limit?: number
+  hot?: boolean
 }
+
+const HOT_LIMIT_MESSAGE = `메인 노출은 최대 ${PARTY_HOT_LIMIT}개까지 가능합니다. 기존 HOT 파티 하나를 해제한 뒤 체크해 주세요.`
 
 export async function createOwnProductItem(input: CreateInput) {
   const categoryId = await resolveCategoryByName(input.name)
@@ -111,17 +119,6 @@ export async function createOwnProductItem(input: CreateInput) {
     categoryId,
   })
   return enrichWithPricing(stripCredentials(product))
-}
-
-function sortByHasMembersThenOldest<T extends { filledSlots: number; createdAt: Date }>(
-  items: T[],
-): T[] {
-  return [...items].sort((a, b) => {
-    const aHas = a.filledSlots > 0 ? 1 : 0
-    const bHas = b.filledSlots > 0 ? 1 : 0
-    if (aHas !== bHas) return bHas - aHas
-    return a.createdAt.getTime() - b.createdAt.getTime()
-  })
 }
 
 export async function getOwnProducts(filters: ListFilters) {
@@ -135,6 +132,9 @@ export async function getOwnProducts(filters: ListFilters) {
       if (a.currentPrice !== b.currentPrice) return (a.currentPrice - b.currentPrice) * dir
       return a.createdAt.getTime() - b.createdAt.getTime() // 동가 시 오래된순 tiebreaker
     })
+  } else if (filters.sort === 'featured') {
+    // 메인 노출 — HOT 먼저(체크 순), 나머지는 기본 정렬로 채운다
+    items = sortForFeatured(items)
   } else {
     items = sortByHasMembersThenOldest(items)
   }
@@ -204,6 +204,8 @@ export async function adminDeleteOwnProduct(id: string) {
   if (!product) {
     throw Object.assign(new Error('파티를 찾을 수 없습니다.'), { statusCode: 404 })
   }
+  // 삭제된 파티가 HOT 자리를 차지하지 않도록 먼저 해제
+  await releaseHotProducts([id])
   return softDeleteOwnProductById(id)
 }
 
@@ -228,12 +230,23 @@ export async function adminGetOwnProductDetailWithApplications(id: string) {
 // 카테고리는 이름 재해석(resolveCategoryByName) 대신 원본 categoryId를 그대로 복사한다
 // — 카테고리명과 파티명이 다른 경우 이름 해석이 엉뚱한 새 카테고리를 만들 수 있기 때문.
 // 파티 마감(모집완료) 직후 "똑같은 파티 재생성" 확인에서 호출된다.
+//
+// HOT 이어받기: 원본이 HOT이었다면(마감 시 자동 해제되며 hotReleasedAt이 남음) 새 파티도 HOT으로 만든다.
+// 그 사이 HOT이 가득 찼으면 HOT 없이 만들고 hotSkipped로 알린다. 원본 hotReleasedAt은 한 번 쓰고 비운다.
 export async function duplicateOwnProductItem(id: string) {
   const original = await findOwnProductById(id)
   if (!original || original.deletedAt) {
     throw Object.assign(new Error('파티를 찾을 수 없습니다.'), { statusCode: 404 })
   }
+  const wasHot = original.hotAt !== null || original.hotReleasedAt !== null
+  let inheritHot = false
+  if (wasHot) {
+    // 원본이 아직 HOT이면(모집중 복제) 자리는 원본이 차지 중이라 한도 계산에 포함된다
+    inheritHot = (await countHotProducts()) < PARTY_HOT_LIMIT
+    if (original.hotReleasedAt !== null) await clearOwnProductHotReleased(original.id)
+  }
   const product = await createOwnProduct({
+    hotAt: inheritHot ? new Date() : null,
     name: original.name,
     categoryId: original.categoryId,
     durationDays: original.durationDays,
@@ -246,7 +259,7 @@ export async function duplicateOwnProductItem(id: string) {
     notes: original.notes,
     leaderName: original.leaderName,
   })
-  return enrichWithPricing(stripCredentials(product))
+  return { product: enrichWithPricing(stripCredentials(product)), hotSkipped: wasHot && !inheritHot }
 }
 
 export async function adminUpdatePartyStatus(id: string, status: 'recruiting' | 'closed' | 'expired') {
@@ -254,7 +267,34 @@ export async function adminUpdatePartyStatus(id: string, status: 'recruiting' | 
   if (!product) {
     throw Object.assign(new Error('파티를 찾을 수 없습니다.'), { statusCode: 404 })
   }
+  // 모집중이 아니게 되면 메인 HOT 자동 해제 (메인은 모집중 파티만 노출)
+  if (status !== 'recruiting') await releaseHotProducts([id])
   const updated = await updateOwnProduct(id, { status })
+  return enrichWithPricing(stripCredentials(updated))
+}
+
+/**
+ * 메인 노출 HOT 지정/해제 — 모집중 파티만, 최대 PARTY_HOT_LIMIT개.
+ * 같은 상태로 다시 요청하면 그대로 반환한다(멱등 — 이미 HOT인 파티 재체크는 한도 검사 없이 통과).
+ * 한도 검사는 count → update 사이 잠금이 없다: 관리자 동시 체크 경합은 1인 운영에서 실질 위험이 낮아 감수.
+ */
+export async function adminSetPartyHot(id: string, hot: boolean) {
+  const product = await findOwnProductById(id)
+  if (!product || product.deletedAt) {
+    throw Object.assign(new Error('파티를 찾을 수 없습니다.'), { statusCode: 404 })
+  }
+  if ((product.hotAt !== null) === hot) {
+    return enrichWithPricing(stripCredentials(product))
+  }
+  if (hot) {
+    if (product.status !== 'recruiting') {
+      throw Object.assign(new Error('모집중인 파티만 메인 HOT으로 지정할 수 있습니다.'), { statusCode: 400 })
+    }
+    if ((await countHotProducts()) >= PARTY_HOT_LIMIT) {
+      throw Object.assign(new Error(HOT_LIMIT_MESSAGE), { statusCode: 409 })
+    }
+  }
+  const updated = await setOwnProductHotAt(id, hot ? new Date() : null)
   return enrichWithPricing(stripCredentials(updated))
 }
 
@@ -287,6 +327,7 @@ export async function expireOldParties() {
   let closedPartyCount = 0
 
   if (nearExpiration.length > 0) {
+    await releaseHotProducts(nearExpiration.map((p) => p.id))
     await bulkCloseProducts(nearExpiration.map((p) => p.id))
     closedPartyCount = nearExpiration.length
 
@@ -301,6 +342,8 @@ export async function expireOldParties() {
   let expiredPartyCount = 0
 
   if (fullyExpired.length > 0) {
+    // 대상은 이미 closed라 보통 HOT이 없지만, 경로가 늘어도 안전하도록 함께 해제
+    await releaseHotProducts(fullyExpired.map((p) => p.id))
     await bulkExpireProducts(fullyExpired.map((p) => p.id))
     expiredPartyCount = fullyExpired.length
   }

@@ -9,6 +9,7 @@ import {
   adminDeleteOwnProduct,
   adminGetOwnProductDetailWithApplications,
   adminUpdatePartyStatus,
+  adminSetPartyHot,
   listOwnProductIdsForSitemap,
 } from '../../services/own/ownProductService'
 
@@ -43,7 +44,8 @@ const adminUpdateOwnProductSchema = z.object({
 const listQuerySchema = z.object({
   categoryId: z.string().uuid().optional(),
   status: z.enum(['recruiting', 'closed', 'expired']).optional(),
-  sort: z.enum(['price_asc', 'price_desc']).optional(),
+  // featured: 메인 노출용 — HOT 먼저(체크 순) + 나머지 기본 정렬
+  sort: z.enum(['price_asc', 'price_desc', 'featured']).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 })
 
@@ -51,12 +53,18 @@ const adminListQuerySchema = z.object({
   categoryId: z.string().uuid().optional(),
   status: z.enum(['recruiting', 'closed', 'expired']).optional(),
   search: z.string().optional(),
+  // 'true'면 메인 HOT 파티만 (관리자 HOT 띠 조회용). z.coerce.boolean은 'false'도 true로 바꿔 쓰지 않는다
+  hot: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 })
 
 const statusUpdateSchema = z.object({
   status: z.enum(['recruiting', 'closed', 'expired']),
+})
+
+const hotUpdateSchema = z.object({
+  hot: z.boolean(),
 })
 
 const idParamSchema = z.object({
@@ -94,8 +102,8 @@ export async function adminCreateOwnProductHandler(req: Request, res: Response):
 // 동일 파티 복제 생성 — 파티 마감 직후 "똑같은 파티 재생성" 확인에서 호출
 export async function adminDuplicateOwnProductHandler(req: Request, res: Response): Promise<void> {
   const { id } = idParamSchema.parse(req.params)
-  const product = await duplicateOwnProductItem(id)
-  res.status(201).json({ data: product })
+  const { product, hotSkipped } = await duplicateOwnProductItem(id)
+  res.status(201).json({ data: product, hotSkipped })
 }
 
 export async function adminGetOwnProductsHandler(req: Request, res: Response): Promise<void> {
@@ -114,6 +122,13 @@ export async function adminUpdatePartyStatusHandler(req: Request, res: Response)
   const { id } = idParamSchema.parse(req.params)
   const { status } = statusUpdateSchema.parse(req.body)
   const product = await adminUpdatePartyStatus(id, status)
+  res.json({ data: product })
+}
+
+export async function adminSetPartyHotHandler(req: Request, res: Response): Promise<void> {
+  const { id } = idParamSchema.parse(req.params)
+  const { hot } = hotUpdateSchema.parse(req.body)
+  const product = await adminSetPartyHot(id, hot)
   res.json({ data: product })
 }
 

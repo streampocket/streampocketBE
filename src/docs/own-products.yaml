@@ -18,6 +18,16 @@ paths:
             enum: [recruiting, closed, expired]
           description: 상태로 필터링
         - in: query
+          name: sort
+          schema:
+            type: string
+            enum: [price_asc, price_desc, featured]
+          description: |
+            정렬 방식 (생략 시 기본 정렬).
+            - `price_asc` / `price_desc`: 현재가(currentPrice) 기준
+            - `featured`: 메인 노출용 — 관리자가 HOT으로 지정한 파티(`hotAt` 있음)를 먼저 지정한 순으로 앞에 두고,
+              나머지는 기본 정렬로 채운다. 메인은 `status=recruiting&sort=featured&limit=4`로 호출한다.
+        - in: query
           name: limit
           schema:
             type: integer

@@ -14,3 +14,6 @@ export const PARTY_OTP_MAX_ISSUES = 3
 
 // 파티 OTP: 발급된 코드를 화면에 유지하는 시간(분) — 경과 시 발급 버튼 상태로 복귀
 export const PARTY_OTP_VIEW_MINUTES = 10
+
+// 메인 페이지 HOT 파티 최대 개수 — 메인 "지금 많이 보는 파티" 칸 수와 같다 (fe MAIN_HOT_LIMIT와 맞춘다)
+export const PARTY_HOT_LIMIT = 4

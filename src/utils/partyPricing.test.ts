@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   evaluatePartyReopen,
+  getRemainingWholeDays,
   isPartyNearExpiration,
   resolveApplicationExpiry,
   type PartyReopenInput,
@@ -28,6 +29,52 @@ describe('isPartyNearExpiration', () => {
 
   it('이미 만료된(음수) 파티도 true', () => {
     expect(isPartyNearExpiration(startedAtWithRemaining(-3, 30), 30)).toBe(true)
+  })
+})
+
+describe('getRemainingWholeDays', () => {
+  // 경계(정확히 N일)를 재려면 Date.now가 고정돼야 한다
+  const NOW = new Date('2026-12-13T12:00:00Z')
+  const startedAtBefore = (elapsedDays: number) => new Date(NOW.getTime() - elapsedDays * MS_PER_DAY)
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const at = (elapsedDays: number, durationDays = 7) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    return getRemainingWholeDays(startedAtBefore(elapsedDays), durationDays)
+  }
+
+  it('시작 직후는 파티 기간 그대로 (내림이면 6으로 보이던 버그)', () => {
+    expect(at(0)).toBe(7)
+    expect(at(1 / MS_PER_DAY)).toBe(7) // 1ms 경과
+  })
+
+  it('하루가 다 지나기 전까지는 7일', () => {
+    expect(at(0.99)).toBe(7)
+  })
+
+  it('정확히 하루가 지나면 6일', () => {
+    expect(at(1)).toBe(6)
+  })
+
+  it('1일 미만 남은 진행 중 파티는 0(종료)이 아니라 1', () => {
+    expect(at(6.7)).toBe(1)
+  })
+
+  it('끝난 순간과 그 이후는 0', () => {
+    expect(at(7)).toBe(0)
+    expect(at(9)).toBe(0)
+  })
+
+  it('"1 이하면 마감" 판정이 isPartyNearExpiration과 일치한다', () => {
+    for (const elapsed of [5.5, 5.99, 6, 6.01, 6.5, 7.2]) {
+      const whole = at(elapsed)
+      const near = isPartyNearExpiration(startedAtBefore(elapsed), 7)
+      expect(whole <= 1).toBe(near)
+    }
   })
 })
 

@@ -24,6 +24,18 @@ export function getRemainingDays(startedAt: Date, durationDays: number): number 
   return (expiresAt.getTime() - Date.now()) / MS_PER_DAY
 }
 
+/**
+ * 화면에 보여줄 "남은 N일" — 올림(끝난 뒤는 0).
+ *
+ * 내림으로 하면 첫 승인 1초 뒤(6.9999일)에 7일 파티가 6일로 보이고, 1일 미만 남은 진행 중 파티가
+ * 0(종료)으로 보인다. 올림이면 시작 직후 = durationDays, 정확히 끝난 순간부터 0이다.
+ * 마이페이지 이용 일수(fe getDaysBetween)도 올림이라 화면 간 기준이 같아지고,
+ * "≤ 1이면 마감" 판정이 소수 일수 기준(isPartyNearExpiration)과 정확히 일치한다.
+ */
+export function getRemainingWholeDays(startedAt: Date, durationDays: number): number {
+  return Math.max(0, Math.ceil(getRemainingDays(startedAt, durationDays)))
+}
+
 export type ApplicationExpiryInput = {
   /** 승인 시각 (기존 건은 PartyApplication.startedAt에 남아 있다) */
   approvedAt: Date

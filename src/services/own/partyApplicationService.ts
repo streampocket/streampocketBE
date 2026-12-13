@@ -14,7 +14,7 @@ import {
   isPartyJoinable,
   calculateCurrentPrice,
   calculatePartyExpiresAt,
-  getRemainingDays,
+  getRemainingWholeDays,
   resolveApplicationExpiry,
 } from '../../utils/partyPricing'
 import { sendDiscordAlert } from '../../lib/discord'
@@ -418,7 +418,7 @@ export async function adminGetApplicationDetail(applicationId: string) {
     ? calculatePartyExpiresAt(partyStartedAt, durationDays)
     : null
   const partyRemainingDays = partyStartedAt
-    ? Math.max(0, Math.floor(getRemainingDays(partyStartedAt, durationDays)))
+    ? getRemainingWholeDays(partyStartedAt, durationDays)
     : durationDays
 
   // 대기 건은 "지금 승인하면 언제까지 쓰는지"를 미리 보여준다 — 승인 로직과 같은

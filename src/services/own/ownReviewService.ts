@@ -16,14 +16,28 @@ import {
   deleteReviewImage,
   generateReviewImagePresignedUrl,
 } from '../../lib/s3'
+import { maskName } from '../../lib/maskName'
 import { WITHDRAWN_USER_DISPLAY } from './userWithdrawalService'
 import { grantReviewReward, resolveReviewReward, revokeReviewReward } from './pointService'
 import { getReviewPointTiers } from '../systemSettingsService'
 import { findReviewableRenewals } from '../../repositories/own/partyRenewalRepository'
 
 // 완전 삭제(purge)된 회원의 리뷰는 익명 표시로 대체 — FE가 user.name을 직접 참조
+// 관리자용 — 운영상 본명이 필요하므로 마스킹하지 않는다
 function withDisplayUser<T extends { user: object | null }>(review: T) {
   return { ...review, user: review.user ?? WITHDRAWN_USER_DISPLAY }
+}
+
+// 공개 목록·상세용 — 본명 노출 부담으로 리뷰를 안 쓰는 사용자가 있어 2번째 글자를 가린다.
+// API 응답 단계에서 가려야 개발자도구·JSON-LD 원본에도 본명이 남지 않는다.
+// 탈퇴 회원 표시("탈퇴한 회원")는 실명이 아니므로 그대로 둔다.
+function withPublicDisplayUser<T extends { user: { name: string } | null }>(review: T) {
+  return {
+    ...review,
+    user: review.user
+      ? { ...review.user, name: maskName(review.user.name) }
+      : WITHDRAWN_USER_DISPLAY,
+  }
 }
 
 type ListInput = {
@@ -38,7 +52,7 @@ export async function listReviews(input: ListInput) {
   const { items, total } = await findReviewsForPublic(input)
   return {
     data: {
-      items: items.map(withDisplayUser),
+      items: items.map(withPublicDisplayUser),
       total,
       page: input.page,
       pageSize: input.pageSize,
@@ -52,7 +66,7 @@ export async function getReview(id: string) {
   if (!review) {
     throw Object.assign(new Error('리뷰를 찾을 수 없습니다.'), { statusCode: 404 })
   }
-  return { data: withDisplayUser(review) }
+  return { data: withPublicDisplayUser(review) }
 }
 
 /** sitemap용 리뷰 목록 — 리뷰 상세는 UGC라 검색 롱테일의 원천이다 */

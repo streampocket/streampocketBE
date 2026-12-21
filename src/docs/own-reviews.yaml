@@ -2,6 +2,10 @@ paths:
   /own/reviews:
     get:
       summary: 리뷰 목록 조회 (공개)
+      description: |
+        작성자 이름(`user.name`)은 **마스킹**되어 내려간다 — 2번째 글자를 `*`로 가림
+        (홍길동 → 홍*동, 김철 → 김*). 탈퇴 회원은 "탈퇴한 회원" 그대로.
+        관리자 API(`/own/admin/reviews`)는 본명 유지.
       tags: [OwnReviews]
       parameters:
         - in: query
@@ -86,6 +90,7 @@ paths:
   /own/reviews/{id}:
     get:
       summary: 리뷰 단건 조회 (공개)
+      description: 작성자 이름(`user.name`)은 목록과 동일하게 마스킹되어 내려간다 (2번째 글자 `*`).
       tags: [OwnReviews]
       parameters:
         - in: path

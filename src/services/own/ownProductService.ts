@@ -167,11 +167,14 @@ export async function getOwnProductDetail(id: string) {
 }
 
 /**
- * sitemap용 파티 목록 — 마감·만료 파티도 포함한다.
+ * sitemap용 파티 목록 — 모집중·마감(이용 중) 파티. 만료(expired) 파티는 뺀다.
  *
  * 마감 파티도 페이지가 살아 있고(모집 마감 안내 + 모집중 보기 버튼) 검색 유입 창구로 쓰이므로
  * sitemap에서 빼면 재크롤 경로가 사라진다. 2026-08에 noindex와 sitemap 제외가 겹쳐
  * 색인된 파티가 계속 빠져나갔던 것을 되돌리는 조회다.
+ *
+ * 만료 파티는 fe 파티 상세가 같은 OTT 랜딩으로 영구 이동(308)시키므로 sitemap에 둘 주소가 아니다.
+ * 파티는 월 ~900개씩 재생성돼 만료 파티가 계속 쌓이므로, 여기서 빼야 응답 크기가 늘지 않는다.
  */
 export async function listOwnProductIdsForSitemap(): Promise<
   { id: string; status: string; updatedAt: Date }[]

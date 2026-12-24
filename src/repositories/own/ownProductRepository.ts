@@ -96,10 +96,11 @@ export async function findAllOwnProducts(filters: OwnProductFilters) {
  * `findAllOwnProducts`를 쓰지 않는 이유: 그쪽은 전체 필드 + category를 include해
  * 1,500여 건이면 응답이 3MB에 달한다. sitemap은 URL과 lastModified만 필요하다.
  * status는 모집중/마감을 나눠 changeFrequency·priority를 달리 주는 데 쓴다.
+ * 만료(expired) 파티는 제외한다 — 사유는 서비스 `listOwnProductIdsForSitemap` 주석 참고.
  */
 export function findOwnProductIdsForSitemap() {
   return prisma.ownProduct.findMany({
-    where: { deletedAt: null },
+    where: { deletedAt: null, status: { not: 'expired' } },
     select: { id: true, status: true, updatedAt: true },
     orderBy: { createdAt: 'desc' },
   })
